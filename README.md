@@ -87,3 +87,12 @@ Essa divisão permite testar a rota (`tests/test_personagens.py`) substituindo `
 ```powershell
 pytest
 ```
+
+## Execução com Docker & CI
+
+[![CI](https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml/badge.svg)](https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml)
+
+```bash
+docker build -t pokedex-api .
+docker run -p 8000:8000 pokedex-api
+```
