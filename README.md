@@ -1,3 +1,5 @@
+﻿<p align="center"><img src="./assets/banner.svg" alt="Pokedex-API — Async FastAPI Service" width="100%" /></p>
+
 <div align="center">
 
 <h1>Pokédex API</h1>
@@ -124,3 +126,4 @@ Acesse `http://localhost:8000/docs` para testar via Swagger UI ou `http://localh
 ---
 
 Desenvolvido por Jorge Bublitz
+
