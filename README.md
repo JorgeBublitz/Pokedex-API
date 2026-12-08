@@ -1,98 +1,126 @@
-# pokedex-api
+<div align="center">
 
-#7DaysOfCode
+<h1>Pokédex API</h1>
 
-API dedicada a personagens de jogos da franquia Pokémon, construída com FastAPI. Consulta a [PokéAPI](https://pokeapi.co/) e devolve os dados de um Pokémon em português.
+<p>
+  <strong>API REST resiliente em FastAPI para consulta à PokéAPI com cache LRU, retentativas e mapeamento explícito de falhas</strong>
+</p>
 
-Projeto desenvolvido durante o desafio [#7DaysOfCode](https://7daysofcode.io/) da Alura.
+<p>
+  <a href="https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml"><img src="https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.13" />
+  <img src="https://img.shields.io/badge/FastAPI-0.141-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/Pytest-6_Testes-0A9EDC?style=flat-square&logo=pytest&logoColor=white" alt="Pytest" />
+  <img src="https://img.shields.io/badge/Docker-Python_Slim-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
+</p>
 
-## Sobre o desafio
+<p>
+  <a href="#visão-geral">Visão Geral</a> ·
+  <a href="#funcionalidades">Funcionalidades</a> ·
+  <a href="#arquitetura--estrutura">Arquitetura</a> ·
+  <a href="#como-rodar">Como Rodar</a>
+</p>
 
-Esta trilha do 7DaysOfCode é a **"Vibe Coding com Claude Code"**: ao longo de 7 dias, cada desafio soma uma parte no mesmo projeto, guiando uma IA (o Claude Code) para programar em conjunto, em vez de escrever cada linha manualmente. A proposta não é "deixar a IA fazer tudo sem entender nada" — quem participa comanda as decisões (o que construir, quais tratamentos de erro fazem sentido, como testar), lê o que foi gerado e pede ajustes; a IA entra como parceira de codificação, não como substituta do raciocínio.
+</div>
 
-O objetivo final (Dia 7) é ter uma **Pokédex API** funcional publicada na internet, consumindo a PokéAPI para devolver dados de personagens Pokémon. Este repositório documenta esse percurso: a API que consulta a PokéAPI, trata os erros possíveis (nome inválido, Pokémon inexistente, serviço fora do ar) e é validada por testes automatizados.
+---
 
-## Estrutura
+## Visão Geral
+
+A **Pokédex API** (`v1.1.0`) é um serviço HTTP em **Python 3.13 + FastAPI** que atua como gateway resiliente sobre a [PokéAPI](https://pokeapi.co/). A aplicação normaliza e valida consultas de personagens, aplica cache em memória para reduzir latência e chamadas externas, limita o tamanho de payloads recebidos e traduz falhas do serviço upstream em códigos HTTP semânticos (`404`, `422`, `502`, `503`).
+
+---
+
+## Funcionalidades
+
+- **Consulta normalizada de Pokémon:** aceita o nome do personagem, normaliza espaços/caixa (`strip().lower()`) e retorna `nome`, `altura`, `peso` e `tipos` validados via Pydantic (`PersonagemResponse`).
+- **Cache em memória (`lru_cache`):** mantém até **128** consultas bem-sucedidas em cache para respostas instantâneas em requisições repetidas.
+- **Resiliência na integração externa:** cliente HTTP (`urllib.request`) com timeout de **10s**, até **2 tentativas** automáticas para erros transitórios e limite rígido de **1 MB** por resposta upstream.
+- **Mapeamento semântico de exceções de domínio:** separa `NomePersonagemInvalido` (`422`), `PersonagemNaoEncontrado` (`404`), `RespostaPokeAPIInvalida` (`502`) e `ServicoPersonagensIndisponivel` (`503`).
+- **Health check & OpenAPI:** endpoint `/health` e documentação interativa gerada automaticamente pelo FastAPI em `/docs` e `/redoc`.
+
+---
+
+## Arquitetura & Estrutura
+
+```mermaid
+flowchart LR
+    Client["Cliente HTTP / Swagger"] --> Middleware["Middleware de Headers\nde Segurança"]
+    Middleware --> API["FastAPI\n(app/main.py)"]
+    API --> Service["Cliente PokéAPI\n(app/pokeapi.py + LRU Cache)"]
+    Service --> Models["Modelo Personagem\n(app/models.py)"]
+    Service --> Upstream["PokéAPI v2\n(Timeout 10s · Retry 2x)"]
+```
 
 ```text
 pokedex-api/
+├── .github/workflows/
+│   └── ci.yml                  # Pipeline CI (Python 3.13 + pytest -v)
 ├── app/
-│   ├── main.py       # Rotas da API (FastAPI)
-│   ├── pokeapi.py    # Integração com a PokéAPI
-│   ├── models.py     # Modelo Personagem
-│   └── exceptions.py # Exceções de domínio
+│   ├── __init__.py
+│   ├── main.py                 # App FastAPI, middleware de segurança e rotas HTTP
+│   ├── pokeapi.py              # Cliente PokéAPI com validação, LRU cache, retry e limite de 1 MB
+│   ├── models.py               # Dataclass Personagem e parser montar_personagem
+│   └── exceptions.py           # Exceções de domínio tipadas
 ├── tests/
-│   └── test_personagens.py
-├── requirements.txt
-└── README.md
+│   └── test_personagens.py     # 6 testes automatizados com TestClient e monkeypatch
+├── Dockerfile                  # Imagem python:3.13-slim (Uvicorn na porta 8000)
+├── pytest.ini
+└── requirements.txt
 ```
 
-## Como executar
+---
 
-Crie e ative um ambiente virtual, instale as dependências e suba a aplicação:
+## Endpoints / Módulos Principais
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
+| Método | Rota | Descrição | Retornos |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Verifica a disponibilidade do serviço (`{"status": "ok"}`) | `200 OK` |
+| `GET` | `/personagens/{nome}` | Consulta e retorna `{ nome, altura, peso, tipos }` do Pokémon | `200 OK` · `404` · `422` · `502` · `503` |
+| `GET` | `/docs` | Documentação interativa Swagger UI (nativa do FastAPI) | `200 OK` |
 
-A API ficará disponível em `http://127.0.0.1:8000`.
+---
 
-## Endpoints
+## Qualidade & Segurança
 
-### `GET /personagens/{nome}`
+- **Validação estrita de entrada:** rejeita nomes vazios, acima de 100 caracteres, bytes NUL (`\x00`) e caracteres de controle (`ord(ch) < 32`) com `422 Unprocessable Entity`, além de aplicar URL-encoding seguro (`urllib.parse.quote`) antes de montar a URL da PokéAPI.
+- **Proteção contra payloads excessivos:** verifica `Content-Length` e limita a leitura do corpo da resposta upstream a `1_000_000` bytes (`TAMANHO_MAXIMO_RESPOSTA`), prevenindo consumo excessivo de memória.
+- **Cabeçalhos de segurança HTTP:** middleware injeta `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` e `Referrer-Policy: no-referrer` em todas as respostas.
+- **Testes isolados e determinísticos:** 6 testes em `tests/test_personagens.py` utilizando `FastAPI TestClient` + `monkeypatch` (zero dependência de rede em CI), cobrindo `/health`, headers de segurança, retorno `200`, `404`, `422`, `502` e `503`.
+- **CI & Containerização:** GitHub Actions executa `pytest -v` em Python 3.13; `Dockerfile` utiliza `python:3.13-slim` com `PYTHONDONTWRITEBYTECODE=1` e `PYTHONUNBUFFERED=1`.
 
-Retorna os dados de um Pokémon consultado na PokéAPI.
+---
+
+## Como Rodar
+
+### Execução Local (Python 3.13+)
 
 ```bash
-curl http://127.0.0.1:8000/personagens/pikachu
+git clone https://github.com/JorgeBublitz/pokedex-api.git
+cd pokedex-api
+
+python -m venv .venv
+# Windows (PowerShell): .\.venv\Scripts\Activate.ps1
+# Linux/macOS:          source .venv/bin/activate
+
+pip install -r requirements.txt
+
+# Subir servidor de desenvolvimento (porta 8000)
+uvicorn app.main:app --reload
+
+# Executar testes automatizados
+pytest -v
 ```
 
-```json
-{
-  "nome": "pikachu",
-  "altura": 4,
-  "peso": 60,
-  "tipos": ["electric"]
-}
-```
-
-| Situação | Status | Resposta |
-|---|---|---|
-| Pokémon encontrado | `200` | Dados do personagem |
-| Nome vazio ou maior que 100 caracteres | `422` | Mensagem de nome inválido |
-| Pokémon não existe na PokéAPI | `404` | "Personagem não foi encontrado" |
-| PokéAPI fora do ar após as tentativas | `503` | Serviço indisponível |
-| PokéAPI responde com dados corrompidos | `502` | Resposta inválida |
-
-## Como o código é organizado
-
-O projeto segue uma separação por responsabilidade, para manter a lógica de domínio livre de detalhes de rede e fácil de testar:
-
-- **`main.py`** — camada HTTP. Define a rota, chama `buscar_personagem` e traduz cada exceção de domínio em um status HTTP. Não sabe nada sobre como o Pokémon é buscado.
-- **`pokeapi.py`** — camada de integração. Monta a URL, faz a chamada à PokéAPI e decide o que fazer com cada tipo de falha de rede. Detalhes de implementação:
-  - **Cache em memória** (`functools.lru_cache`) evita repetir requisições para nomes já consultados.
-  - **Retry automático** (até `TENTATIVAS_MAXIMAS = 2`) para lidar com instabilidades de rede, sem tentar de novo em caso de 404 (que é uma resposta válida de "não existe").
-  - **Limite de tamanho de resposta** (`TAMANHO_MAXIMO_RESPOSTA`) protege contra respostas anormalmente grandes.
-  - **Timeout** de 10s evita que a API fique pendurada esperando a PokéAPI.
-- **`models.py`** — regra de domínio pura, sem I/O. `montar_personagem` converte o JSON cru da PokéAPI em um objeto `Personagem`; o método `resumo()` gera uma frase amigável (ex: "Pikachu é do tipo elétrico, pesa 6kg e mede 40cm").
-- **`exceptions.py`** — vocabulário de erros do domínio (`PersonagemNaoEncontrado`, `NomePersonagemInvalido`, `ServicoPersonagensIndisponivel`, `RespostaPokeAPIInvalida`), usado para que `main.py` decida o status HTTP sem precisar conhecer detalhes de rede.
-
-Essa divisão permite testar a rota (`tests/test_personagens.py`) substituindo `buscar_personagem` por um dublê (`monkeypatch`), sem depender da PokéAPI estar no ar durante os testes.
-
-## Testes
-
-```powershell
-pytest
-```
-
-## Execução com Docker & CI
-
-[![CI](https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml/badge.svg)](https://github.com/JorgeBublitz/pokedex-api/actions/workflows/ci.yml)
+### Execução com Docker
 
 ```bash
 docker build -t pokedex-api .
 docker run -p 8000:8000 pokedex-api
 ```
+
+Acesse `http://localhost:8000/docs` para testar via Swagger UI ou `http://localhost:8000/personagens/pikachu`.
+
+---
+
+Desenvolvido por Jorge Bublitz
